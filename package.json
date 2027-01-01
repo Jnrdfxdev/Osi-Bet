@@ -1,1 +1,28 @@
-{"name":"osi-bet","private":true,"type":"module","scripts":{"start":"node server/index.js","test":"node --test server/test/*.test.js"},"dependencies":{"express":"^4.21.2"}}
+{
+  "name": "osi-bet",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite build && node server/index.js",
+    "build": "vite build",
+    "lint": "tsc --noEmit && node --check server/index.js && node --check server/app.js && node --check server/provider.js && node --check server/quotaManager.js && node --check server/predictionEngine.js && node --check server/test/core.test.js",
+    "start": "NODE_ENV=production node server/index.js",
+    "test": "node --test server/test/*.test.js"
+  },
+  "dependencies": {
+    "@fortawesome/fontawesome-free": "^7.3.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/express": "^5.0.6",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "express": "^4.21.2",
+    "firebase": "^13.5.1",
+    "framer-motion": "^15.0.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

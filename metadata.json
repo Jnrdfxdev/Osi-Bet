@@ -1,0 +1,4 @@
+{
+  "name": "Osi-Bet",
+  "description": "Football match predictions selecting the top 5 games with decimal odds between 1.30 and 1.80, powered by Sportmonks v3 and Firebase."
+}

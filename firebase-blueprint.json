@@ -1,0 +1,45 @@
+{
+  "entities": {
+    "SavedPick": {
+      "title": "Saved Football Pick",
+      "description": "A user-bookmarked football prediction restricted strictly to 1.30 - 1.80 decimal odds.",
+      "type": "object",
+      "properties": {
+        "fixtureId": { "type": "string", "maxLength": 80 },
+        "home": { "type": "string", "maxLength": 100 },
+        "away": { "type": "string", "maxLength": 100 },
+        "leagueName": { "type": "string", "maxLength": 100 },
+        "kickoff": { "type": "string", "maxLength": 60 },
+        "marketLabel": { "type": "string", "maxLength": 80 },
+        "marketKey": { "type": "string", "maxLength": 30 },
+        "shortLabel": { "type": "string", "maxLength": 20 },
+        "odds": { "type": "number", "minimum": 1.3, "maximum": 1.8 },
+        "oddsSource": { "type": "string", "enum": ["bookmaker", "model"] },
+        "probability": { "type": "number", "minimum": 0, "maximum": 1 },
+        "outcome": { "type": "string", "enum": ["pending", "won", "lost"] },
+        "savedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "fixtureId",
+        "home",
+        "away",
+        "leagueName",
+        "kickoff",
+        "marketLabel",
+        "marketKey",
+        "shortLabel",
+        "odds",
+        "oddsSource",
+        "probability",
+        "outcome",
+        "savedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/savedPicks/{pickId}": {
+      "schema": { "$ref": "#/entities/SavedPick" },
+      "description": "Owner-only saved football picks watchlist synced across devices."
+    }
+  }
+}
