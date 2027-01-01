@@ -3,3 +3,6 @@ node_modules/
 data/
 *.jks
 *.keystore
+
+*serviceAccount*.json
+*firebase-adminsdk*.json

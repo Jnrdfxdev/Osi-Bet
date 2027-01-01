@@ -70,8 +70,8 @@ const statusLabelForState = stateId => {
     4: { short: '2H', long: 'In Play' },
     5: { short: 'FT', long: 'Full Time' },
     6: { short: 'ET', long: 'Extra Time' },
-    7: { short: 'FT_PEN', long: 'After Penalties' },
-    8: { short: 'AET', long: 'After Extra Time' },
+    7: { short: 'AET', long: 'After Extra Time' },
+    8: { short: 'FT_PEN', long: 'After Penalties' },
     10: { short: 'PST', long: 'Postponed' },
     11: { short: 'SUSP', long: 'Suspended' },
     12: { short: 'CANC', long: 'Cancelled' },
@@ -81,7 +81,18 @@ const statusLabelForState = stateId => {
   return map[Number(stateId)] || { short: 'SCH', long: 'Scheduled' };
 };
 
+// Sportmonks names -> the codes used for settlement
+const CANON = {
+  FTP: 'FT_PEN', FT_PEN: 'FT_PEN', POST: 'PST', POSTP: 'PST', POSTPONED: 'PST', CANCL: 'CANC', CANCELLED: 'CANC',
+  ABAN: 'ABD', ABANDONED: 'ABD', SUSPENDED: 'SUSP', INTERRUPTED: 'INTR', AWARDED: 'AWD',
+  INPLAY_1ST_HALF: '1H', INPLAY_2ND_HALF: '2H', INPLAY_ET: 'ET', INPLAY_PENALTIES: 'PEN', BRK: 'BREAK',
+};
+
 const normalizeStatusFromState = (stateObj, stateId, scoreObj) => {
+  for (const raw of [stateObj?.developer_name, stateObj?.state, stateObj?.short_name]) {
+    const code = CANON[String(raw || '').toUpperCase()];
+    if (code) return { short: code, long: stateObj?.name || code };
+  }
   const short = String(stateObj?.short_name || '').trim().toUpperCase();
   if (short) return { short, long: stateObj?.name || short };
   const dev = String(stateObj?.developer_name || '').trim().toUpperCase();
@@ -144,8 +155,9 @@ const loadAnalysisStore = filePath => {
         if (val && typeof val === 'object') store.set(key, val);
       }
     }
-  } catch {
-    // ignore corrupt cache file
+  } catch (e) {
+    fs.copyFileSync(filePath, `${filePath}.corrupt-${Date.now()}`); // keep it for recovery
+    console.error('Saved picks file unreadable:', e.message);
   }
   return store;
 };
@@ -155,16 +167,8 @@ const saveAnalysisStore = (filePath, store) => {
   try {
     const dir = path.dirname(filePath);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    // Prune entries older than 7 days to keep file tiny
-    const cutoff = shiftDate(todayUtc(), -(HISTORY_DAYS + 2));
-    const out = {};
-    for (const [key, val] of store.entries()) {
-      const datePart = String(val?.date || key.split('|')[0] || '');
-      if (!datePart || datePart >= cutoff) {
-        out[key] = val;
-      }
-    }
-    fs.writeFileSync(filePath, JSON.stringify(out), 'utf8');
+    fs.writeFileSync(`${filePath}.tmp`, JSON.stringify(Object.fromEntries(store)), 'utf8');
+    fs.renameSync(`${filePath}.tmp`, filePath);
   } catch {
     // ignore write failure
   }
@@ -172,7 +176,7 @@ const saveAnalysisStore = (filePath, store) => {
 
 export function createApp(
   env = process.env,
-  { fetchFn = fetch, quotaFile = 'data/quota.json', cacheFile = null, analysisFile = null } = {}
+  { fetchFn = fetch, quotaFile = 'data/quota.json', cacheFile = null, analysisFile = null, history = null } = {}
 ) {
   const limits = { football: 3000 };
   const quota = createQuota(quotaFile, limits);
@@ -183,6 +187,17 @@ export function createApp(
     analysisFile ?? (quotaFile === 'data/quota.json' ? 'data/analysis-cache.json' : null);
 
   const analysisStore = loadAnalysisStore(effectiveAnalysisFile);
+  for (const [key, value] of history?.entries ?? []) analysisStore.set(key, value);
+
+  const persist = async key => {
+    saveAnalysisStore(effectiveAnalysisFile, analysisStore);
+    try {
+      await history?.save(key, analysisStore.get(key));
+    } catch (e) {
+      console.error(`Could not save ${key} to Firestore:`, e.message);
+    }
+  };
+
   const sportmonksToken = env.SPORTMONKS_API_TOKEN;
 
   const football = createProvider({
@@ -240,6 +255,17 @@ export function createApp(
     return { list, map };
   };
 
+  const fetchDay = async (date, params, ttl) => {
+    const data = [];
+    for (let page = 1; page <= 20; page++) {
+      const r = await football(`fixtures/date/${date}`, { ...params, page }, ttl);
+      if (!r.ok) return { ok: page > 1, data, error: r.error, partial: true };
+      data.push(...(Array.isArray(r.data) ? r.data : []));
+      if (!r.pagination?.has_more) return { ok: true, data, cached: r.cached };
+    }
+    return { ok: true, data, partial: true };
+  };
+
   const refreshSavedOutcomes = async entry => {
     if (!entry || !Array.isArray(entry.picks) || !entry.picks.length) return entry;
     if (entry.date > todayUtc()) return entry;
@@ -258,7 +284,7 @@ export function createApp(
       params.filters = `fixtureLeagues:${Number(entry.league)}`;
     }
 
-    const r = await football(`fixtures/date/${entry.date}`, params, 3 * 60e3);
+    const r = await fetchDay(entry.date, params, 3 * 60e3);
     if (!r.ok || !Array.isArray(r.data)) return entry;
 
     const byId = new Map();
@@ -290,11 +316,15 @@ export function createApp(
     };
     const key = `${entry.date}|${entry.league || 'all'}`;
     analysisStore.set(key, updated);
-    saveAnalysisStore(effectiveAnalysisFile, analysisStore);
+    await persist(key);
     return updated;
   };
 
   const runAnalysisForDate = async (date, leagueParam) => {
+    const prev = analysisStore.get(`${date}|${leagueParam}`);
+    if (prev?.picks?.some(p => Date.parse(p.fixture.date) <= Date.now())) {
+      return { status: 200, body: { ...(await refreshSavedOutcomes(prev)), locked: true } };
+    }
     const [{ list: planLeaguesList, map: leagueMetaMap }, bookmakerMap] = await Promise.all([
       getAvailableLeagues(),
       getBookmakerMap(),
@@ -315,32 +345,15 @@ export function createApp(
 
     const warnings = [];
     const dayFixtures = [];
-    for (let page = 1; page <= 2; page++) {
-      const dayRes = await football(`fixtures/date/${date}`, { ...dayParams, page }, 15 * 60e3);
-      if (!dayRes.ok) {
-        if (page === 1) {
-          return {
-            status: 503,
-            body: {
-              ok: false,
-              configured: true,
-              analyzed: false,
-              provider: 'sportmonks-v3',
-              date,
-              league: leagueParam,
-              oddsRange: { min: MIN_ODDS, max: MAX_ODDS },
-              limit: TOP_PICKS_LIMIT,
-              error: dayRes.error,
-              picks: [],
-            },
-          };
-        }
-        break;
-      }
-      const batch = Array.isArray(dayRes.data) ? dayRes.data : [];
-      dayFixtures.push(...batch);
-      if (!dayRes.pagination?.has_more || batch.length === 0) break;
+    const dayRes = await fetchDay(date, dayParams, 15 * 60e3);
+    if (!dayRes.ok) {
+      return {
+        status: 503,
+        body: { ok: false, configured: true, analyzed: false, date, league: leagueParam, error: dayRes.error, picks: [] },
+      };
     }
+    dayFixtures.push(...dayRes.data);
+    if (dayRes.partial) warnings.push('Some matches for this day could not be loaded.');
 
     const analyzedAt = new Date().toISOString();
 
@@ -369,7 +382,7 @@ export function createApp(
         warnings,
       };
       analysisStore.set(`${date}|${leagueParam}`, payload);
-      saveAnalysisStore(effectiveAnalysisFile, analysisStore);
+      await persist(`${date}|${leagueParam}`);
       return { status: 200, body: payload };
     }
 
@@ -440,6 +453,7 @@ export function createApp(
 
     for (const rawFixture of dayFixtures) {
       const fixture = normalizeSportmonksFixture(rawFixture, leagueMetaMap);
+      if (!['NS', 'SCH', 'TBA'].includes(fixture.status) || !(Date.parse(fixture.date) > Date.now())) continue;
       const history = historyByLeague.get(fixture.league.id);
       if (!history || !history.length) continue;
 
@@ -460,6 +474,10 @@ export function createApp(
         bookmakerByMarket: parsedOdds.bookmakerByMarket,
         quotesByMarket: parsedOdds.quotesByMarket,
       });
+    }
+
+    if (!dayFixtures.some(f => Array.isArray(f?.odds) && f.odds.length)) {
+      warnings.unshift('Sportmonks returned no odds for these matches. Check that your plan includes odds.');
     }
 
     const picks = selectTopPicks(entries, {
@@ -510,12 +528,22 @@ export function createApp(
     };
 
     analysisStore.set(`${date}|${leagueParam}`, payload);
-    saveAnalysisStore(effectiveAnalysisFile, analysisStore);
+    await persist(`${date}|${leagueParam}`);
     return { status: 200, body: payload };
   };
 
+  const running = new Map();
   const app = express();
   app.use(express.json({ limit: '16kb' }));
+  const appOrigins = ['https://localhost', 'capacitor://localhost'];
+  app.use('/api', (req, res, next) => {
+    if (appOrigins.includes(req.headers.origin)) {
+      res.set('Access-Control-Allow-Origin', req.headers.origin);
+      res.set('Access-Control-Allow-Headers', 'Content-Type');
+    }
+    if (req.method === 'OPTIONS') return res.sendStatus(204);
+    next();
+  });
 
   app.get('/api/health', (_q, res) =>
     res.json({
@@ -572,7 +600,7 @@ export function createApp(
       params.filters = `fixtureLeagues:${leagueId}`;
     }
 
-    const r = await football(`fixtures/date/${date}`, params, 15 * 60e3);
+    const r = await fetchDay(date, params, 15 * 60e3);
     if (!r.ok) {
       return res.status(503).json({ ok: false, error: r.error, fixtures: [] });
     }
@@ -589,6 +617,17 @@ export function createApp(
       fixtures,
       cached: Boolean(r.cached),
     });
+  });
+
+  app.get('/api/football/record', async (_q, res) => {
+    const saved = [...analysisStore.values()].filter(e => e.league === 'all' && e.picks?.length);
+    const entries = [];
+    for (const e of saved) entries.push(sportmonksToken ? await refreshSavedOutcomes(e) : e);
+    const since = shiftDate(todayUtc(), -29);
+    const tally = list => summarizeOutcomes(
+      list.flatMap(e => e.picks.filter(p => Date.parse(e.analyzedAt) < Date.parse(p.fixture.date)))
+    );
+    res.json({ ok: true, last30: tally(entries.filter(e => e.date >= since)), allTime: tally(entries) });
   });
 
   // Returns saved analysis if already run via button press; otherwise returns analyzed: false
@@ -682,7 +721,20 @@ export function createApp(
       });
     }
 
-    const result = await runAnalysisForDate(date, leagueParam);
+    if (leagueParam !== 'all' && !DEFAULT_LEAGUES.some(l => String(l.id) === leagueParam)) {
+      return res.status(400).json({ ok: false, error: 'Unsupported league', picks: [] });
+    }
+
+    const key = `${date}|${leagueParam}`;
+    const recent = analysisStore.get(key);
+    if (recent && Date.now() - Date.parse(recent.analyzedAt) < 15 * 60e3) {
+      return res.json(recent);
+    }
+    // simultaneous requests share one run
+    if (!running.has(key)) {
+      running.set(key, runAnalysisForDate(date, leagueParam).finally(() => running.delete(key)));
+    }
+    const result = await running.get(key);
     return res.status(result.status).json(result.body);
   });
 

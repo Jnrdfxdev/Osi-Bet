@@ -686,7 +686,8 @@ export function extractSportmonksTeams(fixture) {
  */
 export function extractSportmonksScores(fixture) {
   const scores = Array.isArray(fixture?.scores) ? fixture.scores : [];
-  const priority = ['FULLTIME', 'CURRENT', '2ND_HALF'];
+  // 2ND_HALF is the 90-minute score; CURRENT also counts extra time
+  const priority = ['2ND_HALF', 'CURRENT', 'FULLTIME'];
   for (const desc of priority) {
     const h = scores.find(s => s?.description === desc && s?.score?.participant === 'home');
     const a = scores.find(s => s?.description === desc && s?.score?.participant === 'away');

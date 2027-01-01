@@ -1,13 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import {
-  ALLOWED_PLATFORMS,
   OsiBetLogo,
   PlatformIcon,
-  type PlatformKey,
 } from './components/BrandMarks';
 import type { FormEntry, PickOutcome, TopPickItem, TopPicksResponse } from './lib/types';
 
+const API_BASE = (import.meta as any).env?.VITE_API_BASE_URL ?? '';
 const HISTORY_DAYS = 5;
 const FUTURE_DAYS = 3;
 
@@ -88,24 +87,10 @@ const live1xBetQuote = (item: TopPickItem) => {
   const quotes = item.pick.quotes ?? [];
   const xbet = quotes.find(q => q.bookmakerName.toLowerCase() === '1xbet');
   if (xbet) return { odds: xbet.odds, source: '1xBet' };
-  return {
-    odds: item.pick.odds,
-    source:
-      item.pick.bookmakerName?.toLowerCase() === '1xbet'
-        ? '1xBet'
-        : item.pick.bookmakerName || '1xBet',
-  };
+  return { odds: item.pick.odds, source: item.pick.bookmakerName || 'Bookmaker' };
 };
 
 const computeEvPct = (prob: number, odds: number) => (prob * odds - 1) * 100;
-
-const computeKellyPct = (prob: number, odds: number) => {
-  const b = odds - 1;
-  if (b <= 0) return 0;
-  const full = (b * prob - (1 - prob)) / b;
-  if (full <= 0) return 0;
-  return Math.min(5, Math.round(full * 0.25 * 1000) / 10);
-};
 
 const buildMatchExplanation = (item: TopPickItem, odds: number): string[] => {
   const f = item.fixture;
@@ -275,9 +260,16 @@ export default function App() {
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [selectedPlatform, setSelectedPlatform] = useState<PlatformKey>('1xbet');
   const [expandedId, setExpandedId] = useState<string | number | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const [totals, setTotals] = useState<any>(null);
+  useEffect(() => {
+    fetch(`${API_BASE}/api/football/record`)
+      .then(r => r.json())
+      .then(j => j.ok && setTotals(j))
+      .catch(() => {});
+  }, [data]);
 
   const dateStrip = useMemo(() => buildDateStrip(utcToday), [utcToday]);
   const selectedDayMeta = dateStrip.find(d => d.iso === date) || dateStrip[HISTORY_DAYS];
@@ -296,7 +288,7 @@ export default function App() {
 
     try {
       const res = await fetch(
-        `/api/football/top-picks?${new URLSearchParams({ date: targetDate, league: 'all' })}`
+        `${API_BASE}/api/football/top-picks?${new URLSearchParams({ date: targetDate, league: 'all' })}`
       );
       const json: TopPicksResponse = await res.json();
       if (!res.ok || !json.ok) {
@@ -321,7 +313,7 @@ export default function App() {
     setAnalyzing(true);
     setError(null);
     try {
-      const res = await fetch('/api/football/analyze', {
+      const res = await fetch(`${API_BASE}/api/football/analyze`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ date: targetDate, league: 'all' }),
@@ -389,8 +381,6 @@ export default function App() {
 
   const picks = data?.picks ?? [];
   const isAnalyzed = Boolean(data?.analyzed);
-  const activePlatformMeta = ALLOWED_PLATFORMS.find(p => p.key === selectedPlatform)!;
-  const hasDirectFeed = activePlatformMeta.sportmonksKey === '1xbet';
 
   const slipStats = useMemo(() => {
     if (!picks.length) return { totalOdds: 0, avgProb: 0, avgEv: 0 };
@@ -403,6 +393,9 @@ export default function App() {
       }, 0) / picks.length;
     return { totalOdds, avgProb, avgEv };
   }, [picks]);
+
+  // chance every leg wins, treating matches as independent
+  const allWinProb = picks.reduce((p, item) => p * item.pick.probability, 1);
 
   const flashCopied = (key: string) => {
     setCopiedKey(key);
@@ -453,7 +446,7 @@ export default function App() {
       rec && rec.settled > 0
         ? `\nRecord: ${rec.won}W-${rec.lost}L${rec.roiPct != null ? ` (${formatSignedPct(rec.roiPct)} ROI)` : ''}`
         : '';
-    return `Osi-Bet · ${date} · 1xBet Live Odds${recordLine}\n\n${lines.join('\n\n')}\n\nTotal Odds: ${formatOdds(slipStats.totalOdds)}`;
+    return `Osi-Bet · ${date} · Odds at time of analysis${recordLine}\n\n${lines.join('\n\n')}\n\nTotal Odds: ${formatOdds(slipStats.totalOdds)}\nChance all win: ${formatPct(allWinProb, 0)}\n18+. Not guaranteed.`;
   };
 
   const copySingle = (item: TopPickItem) => {
@@ -545,45 +538,14 @@ export default function App() {
             })}
           </nav>
 
-          {/* 4-Platform Switcher — underline tabs, zero pills */}
-          <nav
-            aria-label="Betting platforms"
-            className="grid grid-cols-4 border-b border-white/10"
-          >
-            {ALLOWED_PLATFORMS.map(platform => {
-              const selected = platform.key === selectedPlatform;
-              return (
-                <button
-                  key={platform.key}
-                  type="button"
-                  onClick={() => setSelectedPlatform(platform.key)}
-                  className={`relative py-3 px-1 text-[11px] font-medium transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 ${
-                    selected ? 'text-white' : 'text-slate-500 hover:text-slate-300'
-                  }`}
-                >
-                  <PlatformIcon platform={platform.key} size={18} />
-                  <span className="truncate">{platform.label}</span>
-                  {selected && (
-                    <motion.span
-                      layoutId="platform-underline"
-                      transition={SPRING_LINE}
-                      className="absolute bottom-0 inset-x-2 h-[2px] bg-white"
-                    />
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Quiet honest reference note (unboxed) */}
-          {!hasDirectFeed && (
-            <p className="text-xs text-slate-400 pt-3 flex items-center gap-1.5">
-              <i className="fa-solid fa-circle-info text-slate-500 shrink-0" aria-hidden="true" />
-              <span>
-                No direct {activePlatformMeta.label} odds feed available. Showing live 1xBet
-                reference odds.
-              </span>
+          {totals?.allTime.settled > 0 && (
+            <p className="text-xs text-slate-400 pt-3 font-mono tabular-nums">
+              30 days {totals.last30.won}W-{totals.last30.lost}L · All time {totals.allTime.won}W-
+              {totals.allTime.lost}L
             </p>
+          )}
+          {(data as any)?.locked && (
+            <p className="text-xs text-amber-300 pt-2">Picks are locked: a picked match has started.</p>
           )}
 
           {/* Main Content Area */}
@@ -633,7 +595,7 @@ export default function App() {
                 </h1>
                 <p className="text-sm text-slate-400 max-w-[290px] leading-relaxed">
                   {selectedDayMeta?.isFuture
-                    ? `Pre-analyze upcoming matches for ${selectedDayMeta.fullLabel} using completed match history and live 1xBet odds.`
+                    ? `Pre-analyze upcoming matches for ${selectedDayMeta.fullLabel} using completed match history and bookmaker odds.`
                     : `Click below to analyze ${selectedDayMeta?.fullLabel || date} fixtures and rank the top 5 value picks (1.30–1.80).`}
                 </p>
                 <motion.button
@@ -661,7 +623,7 @@ export default function App() {
               <div className="py-16 text-center flex flex-col items-center gap-3">
                 <i className="fa-regular fa-futbol text-2xl text-slate-500" aria-hidden="true" />
                 <p className="text-sm text-slate-300">
-                  No qualifying fixtures with live odds between 1.30 and 1.80 for {date}.
+                  {data?.warnings?.[0] ?? `No qualifying fixtures with odds between 1.30 and 1.80 for ${date}.`}
                 </p>
                 <button
                   type="button"
@@ -733,7 +695,6 @@ export default function App() {
                     const p = item.pick;
                     const activeQuote = live1xBetQuote(item);
                     const evPct = computeEvPct(p.probability, activeQuote.odds);
-                    const kellyPct = computeKellyPct(p.probability, activeQuote.odds);
                     const fairOdds = p.fairOdds ?? 1 / p.probability;
                     const matchCopied = copiedKey === `match-${f.id}`;
                     const isLive =
@@ -850,12 +811,6 @@ export default function App() {
                                 </span>
                                 <span className="text-slate-700" aria-hidden="true">·</span>
                                 <span>Fair {formatOdds(fairOdds)}</span>
-                                {kellyPct > 0 && (
-                                  <>
-                                    <span className="text-slate-700" aria-hidden="true">·</span>
-                                    <span className="text-slate-300">¼K {kellyPct.toFixed(1)}%</span>
-                                  </>
-                                )}
                               </div>
                             </div>
 
@@ -869,7 +824,11 @@ export default function App() {
                                 aria-label={`Copy ${f.home} vs ${f.away}`}
                                 className="h-9 px-3 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 inline-flex items-center gap-2 cursor-pointer transition-colors"
                               >
-                                <PlatformIcon platform="1xbet" size={16} />
+                                {activeQuote.source === '1xBet' ? (
+                                  <PlatformIcon platform="1xbet" size={16} />
+                                ) : (
+                                  <span className="text-[10px] text-slate-300">{activeQuote.source}</span>
+                                )}
                                 <span className="font-mono text-sm font-bold text-emerald-400 tabular-nums">
                                   {formatOdds(activeQuote.odds)}
                                 </span>
@@ -1137,35 +1096,6 @@ export default function App() {
                                   </p>
                                 )}
 
-                                {/* 4 Supported Platforms Comparison */}
-                                <div className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-white/10 pt-3">
-                                  {ALLOWED_PLATFORMS.map(platform => {
-                                    const live = platform.key === '1xbet';
-                                    return (
-                                      <div
-                                        key={platform.key}
-                                        className="flex items-center justify-between gap-2 text-xs"
-                                      >
-                                        <span
-                                          className={`inline-flex items-center gap-2 min-w-0 ${
-                                            live ? 'text-white font-medium' : 'text-slate-500'
-                                          }`}
-                                        >
-                                          <PlatformIcon platform={platform.key} size={16} />
-                                          <span className="truncate">{platform.label}</span>
-                                        </span>
-                                        <span
-                                          className={`font-mono font-bold tabular-nums shrink-0 ${
-                                            live ? 'text-emerald-400' : 'text-slate-600'
-                                          }`}
-                                        >
-                                          {live ? formatOdds(activeQuote.odds) : '—'}
-                                        </span>
-                                      </div>
-                                    );
-                                  })}
-                                </div>
-
                                 {item.ratings && (
                                   <div className="flex items-center justify-between text-[11px] font-mono text-slate-500 tabular-nums">
                                     <span>
@@ -1188,6 +1118,10 @@ export default function App() {
                 </section>
               </>
             )}
+            <p className="text-[11px] text-slate-400 text-center leading-relaxed pt-6">
+              18+ only. Predictions are estimates, not guarantees. Only bet what you can afford to
+              lose, and get help if betting stops feeling under control.
+            </p>
           </main>
         </div>
 
@@ -1206,12 +1140,16 @@ export default function App() {
                   <div className="text-[11px] text-slate-400 flex items-center gap-1.5">
                     <span>{picks.length} picks</span>
                     <span className="text-slate-700" aria-hidden="true">·</span>
-                    <PlatformIcon platform="1xbet" size={14} />
-                    <span className="text-slate-300">1xBet</span>
+                    <span className="text-slate-300">
+                      {[...new Set(picks.map(i => live1xBetQuote(i).source))].join(', ')}
+                    </span>
                   </div>
                   <div className="font-mono text-lg font-bold text-white tabular-nums leading-tight">
                     {formatOdds(slipStats.totalOdds)}{' '}
-                    <span className="text-xs font-medium text-emerald-400">odds</span>
+                    <span className="text-xs font-medium text-emerald-400">odds</span>{' '}
+                    <span className="text-xs font-medium text-amber-300">
+                      · {formatPct(allWinProb, 0)} all win
+                    </span>
                   </div>
                 </div>
 

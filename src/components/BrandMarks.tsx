@@ -37,9 +37,6 @@ export const ALLOWED_PLATFORMS: {
   sportmonksKey: string | null;
 }[] = [
   { key: '1xbet', label: '1xBet', logo: '/images/platforms/1xbet.png', logoBg: 'bg-transparent', sportmonksKey: '1xbet' },
-  { key: 'betano', label: 'Betano', logo: '/images/platforms/betano.png', logoBg: 'bg-white p-[2px]', sportmonksKey: null },
-  { key: 'footballcom', label: 'Football.com', logo: '/images/platforms/footballcom.png', logoBg: 'bg-[#221F3B]', sportmonksKey: null },
-  { key: 'sportybet', label: 'SportyBet', logo: '/images/platforms/sportybet.png', logoBg: 'bg-transparent', sportmonksKey: null },
 ];
 
 export const PlatformIcon: React.FC<{ platform: PlatformKey; size?: number }> = ({

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
+import { createHistoryStore } from './historyStore.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.join(__dirname, '..');
@@ -12,7 +13,9 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
 
 async function start() {
-  const app = createApp();
+  const account = process.env.FIREBASE_SERVICE_ACCOUNT;
+  if (!account) console.warn('FIREBASE_SERVICE_ACCOUNT not set: pick history is only saved to a local file.');
+  const app = createApp(process.env, { history: account ? await createHistoryStore(account) : null });
 
   if (!fs.existsSync(DIST_INDEX)) {
     const { build } = await import('vite');
